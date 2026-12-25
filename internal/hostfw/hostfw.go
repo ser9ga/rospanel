@@ -49,14 +49,22 @@ func (p Port) String() string {
 // Spec is everything this server wants open: its listeners, and the interfaces whose
 // traffic it routes on (the AmneziaWG tunnel).
 type Spec struct {
-	Ports   []Port
-	Forward []string
+	Ports       []Port
+	Forward     []string
+	TunnelInput TunnelInput
+}
+
+// TunnelInput is the input traffic permitted by a tunnel's own nftables guard.
+type TunnelInput struct {
+	Interface string
+	Mark      string
+	DNS       string
 }
 
 // normalize sorts, drops invalid ports and duplicates, so equal specs compare equal
 // and the rules come out in a stable order.
 func (s Spec) normalize() Spec {
-	var out Spec
+	out := Spec{TunnelInput: s.TunnelInput}
 	seen := map[Port]bool{}
 	for _, p := range s.Ports {
 		if p.To < p.From {
@@ -133,7 +141,7 @@ func Ensure(s Spec) {
 }
 
 func (s Spec) equal(o Spec) bool {
-	return slices.Equal(s.Ports, o.Ports) && slices.Equal(s.Forward, o.Forward)
+	return slices.Equal(s.Ports, o.Ports) && slices.Equal(s.Forward, o.Forward) && s.TunnelInput == o.TunnelInput
 }
 
 // Keep re-applies the last spec every interval until ctx ends: `ufw reload`,
@@ -164,7 +172,11 @@ func applyLocked(s Spec) {
 		if _, err := lookPath(bin); err != nil {
 			continue
 		}
-		if err := syncChain(bin, "INPUT", inChain, inputRules(s.Ports)); err != nil {
+		rules := inputRules(s.Ports)
+		if bin == "iptables" && s.TunnelInput.Interface != "" {
+			rules = append(rules, tunnelInputRules(s.TunnelInput)...)
+		}
+		if err := syncChain(bin, "INPUT", inChain, rules); err != nil {
 			errs = append(errs, err.Error())
 		}
 		if err := syncChain(bin, "FORWARD", fwdChain, forwardRules(s.Forward)); err != nil {
@@ -204,6 +216,14 @@ func inputRules(ports []Port) [][]string {
 		out = append(out, []string{"-p", p.Proto, "-m", p.Proto, "--dport", dport, "-j", "ACCEPT"})
 	}
 	return out
+}
+
+func tunnelInputRules(t TunnelInput) [][]string {
+	rules := [][]string{{"-i", t.Interface, "-m", "mark", "--mark", t.Mark + "/" + t.Mark, "-j", "ACCEPT"}}
+	for _, proto := range []string{"tcp", "udp"} {
+		rules = append(rules, []string{"-i", t.Interface, "-d", t.DNS, "-p", proto, "-m", proto, "--dport", "53", "-j", "ACCEPT"})
+	}
+	return rules
 }
 
 func forwardRules(ifaces []string) [][]string {
@@ -397,7 +417,11 @@ func syncFirewalld(s Spec) error {
 			}
 		}
 	}
-	for _, i := range s.Forward {
+	ifaces := slices.Clone(s.Forward)
+	if iface := s.TunnelInput.Interface; iface != "" && !slices.Contains(ifaces, iface) {
+		ifaces = append(ifaces, iface)
+	}
+	for _, i := range ifaces {
 		zone, _ := run("firewall-cmd", "--get-zone-of-interface="+i)
 		if strings.TrimSpace(zone) == trustedZone {
 			continue
@@ -413,7 +437,7 @@ func syncFirewalld(s Spec) error {
 		owned.ifaces[i] = true
 	}
 	for i := range owned.ifaces {
-		if !slices.Contains(s.Forward, i) {
+		if !slices.Contains(ifaces, i) {
 			_, _ = run("firewall-cmd", "--zone="+trustedZone, "--remove-interface="+i)
 			delete(owned.ifaces, i)
 		}

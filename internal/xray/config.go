@@ -75,7 +75,9 @@ type SystemPolicy struct {
 
 // DokodemoSettings is the settings block for the api inbound.
 type DokodemoSettings struct {
-	Address string `json:"address"`
+	Address        string `json:"address,omitempty"`
+	Network        string `json:"network,omitempty"`
+	FollowRedirect bool   `json:"followRedirect,omitempty"`
 }
 
 // Routing holds the ordered field rules. Unmatched traffic uses the first
@@ -144,6 +146,7 @@ type Inbound struct {
 type Sniffing struct {
 	Enabled      bool     `json:"enabled"`
 	DestOverride []string `json:"destOverride,omitempty"`
+	RouteOnly    bool     `json:"routeOnly,omitempty"`
 }
 
 // Outbound is one egress. Settings is protocol-specific (nil for freedom/blackhole).

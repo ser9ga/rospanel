@@ -1420,7 +1420,9 @@ func (a *Agent) applyState(st *nodeapi.NodeState) error {
 // skeleton is the one already applied needs nothing else (see applyDelta).
 func (a *Agent) applyUsers(st *nodeapi.NodeState) error {
 	m := st.Meta
-	a.syncAWG(m.AWG)
+	if m.AWG == nil {
+		a.syncAWG(nil)
+	}
 	// The addresses the panel's source policy refused. Sync, not add: a lifted block
 	// has to come out of the kernel here too.
 	if m.BlockTTLHours > 0 {
@@ -1444,6 +1446,18 @@ func (a *Agent) applyUsers(st *nodeapi.NodeState) error {
 	// Xray config changing at all, and most config changes are users coming and going.
 	// Restarting for either drops every live connection on this node.
 	data := substituteCertPaths(st.XrayConfig, a.certPath, a.keyPath)
+	if m.AWG != nil {
+		sources := make(xray.AWGPeerSources, len(m.AWG.Peers))
+		for _, peer := range m.AWG.Peers {
+			addr, _ := netip.ParseAddr(peer.Addr)
+			sources.Add(peer.Email, addr)
+		}
+		routed, err := xray.RouteAWGPeersRaw(data, sources)
+		if err != nil {
+			return fmt.Errorf("apply AWG routes: %w", err)
+		}
+		data = routed
+	}
 	// The panel sends the TCP-TLS lane on its public port; this agent puts it behind its
 	// own front there (see tlsfront). The front leaves a port it is moving off before
 	// Xray is restarted onto it, and takes its port after Xray has let it go.
@@ -1473,11 +1487,14 @@ func (a *Agent) applyUsers(st *nodeapi.NodeState) error {
 			}
 		}
 	}
-	// Before the error return: the tunnel and the relays are up whatever Xray did.
-	a.syncHostFW(data, m, public)
 	if err != nil {
+		a.syncHostFW(data, m, public)
 		return fmt.Errorf("apply xray config: %w", err)
 	}
+	if m.AWG != nil {
+		a.syncAWG(m.AWG)
+	}
+	a.syncHostFW(data, m, public)
 	a.syncNaive(data)
 	a.syncMieru(data, m.Mieru)
 	a.syncMTProto(data, m.MTProto)

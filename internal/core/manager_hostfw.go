@@ -18,11 +18,15 @@ func (m *Manager) syncHostFW(set *model.Settings, cfg *xray.Config) {
 	if !set.HysteriaEnabled {
 		skip = append(skip, xray.TagHysteria)
 	}
+	m.syncHostFWPorts(set, xray.PublicListeners(cfg, skip...))
+}
+
+func (m *Manager) syncHostFWPorts(set *model.Settings, ports []hostfw.Port) {
 	var s hostfw.Spec
-	s.Ports = append(xray.PublicListeners(cfg, skip...), hostfw.TCP(80), hostfw.TCP(set.VLESSPort))
+	s.Ports = append(ports, hostfw.TCP(80), hostfw.TCP(set.VLESSPort))
 	if m.awg != nil && m.awg.Running() {
 		s.Ports = append(s.Ports, hostfw.UDP(set.AWGPort))
-		s.Forward = append(s.Forward, awg.Iface)
+		s.TunnelInput = hostfw.TunnelInput{Interface: awg.Iface, Mark: awg.TransparentMark, DNS: awg.ServerAddr.String()}
 	}
 	// mieru and MTProto from the settings, not from their listeners: one that comes up on
 	// a later retry must find its port open already.

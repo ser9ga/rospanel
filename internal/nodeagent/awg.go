@@ -83,6 +83,12 @@ func (a *Agent) retryAWG() {
 		a.setAWGError(err.Error())
 	} else if a.awg.Running() {
 		a.setAWGError("")
+		a.stateMu.Lock()
+		st := a.state.LastConfig
+		a.stateMu.Unlock()
+		if st != nil {
+			a.syncHostFW(st.XrayConfig, st.Meta, int(a.frontPort.Load()))
+		}
 	}
 }
 

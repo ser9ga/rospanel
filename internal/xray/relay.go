@@ -319,21 +319,32 @@ func ruleWithoutRelayUsers(r map[string]json.RawMessage) (rest, users []byte, er
 	if raw, ok := r["ruleTag"]; ok {
 		_ = json.Unmarshal(raw, &tag)
 	}
-	if !hasLiveUsers(tag) {
+	field := liveRuleField(tag)
+	if field == "" {
 		rest, err = json.Marshal(r)
 		return rest, nil, err
 	}
 	c := make(map[string]json.RawMessage, len(r))
 	for k, v := range r {
-		if k != "user" {
+		if k != field {
 			c[k] = v
 		}
 	}
 	if rest, err = json.Marshal(c); err != nil {
 		return nil, nil, err
 	}
-	users, err = json.Marshal(r["user"])
+	users, err = json.Marshal(r[field])
 	return rest, users, err
+}
+
+func liveRuleField(tag string) string {
+	if strings.HasPrefix(tag, awgScopePrefix) {
+		return "source"
+	}
+	if hasLiveUsers(tag) {
+		return "user"
+	}
+	return ""
 }
 
 // relayRulesChanged compares the routing of two config files the way relayUsersDiffer
@@ -362,8 +373,9 @@ func stripRelayUsers(cfg map[string]any) {
 	rules, _ := routing["rules"].([]any)
 	for _, raw := range rules {
 		r, _ := raw.(map[string]any)
-		if tag, _ := r["ruleTag"].(string); hasLiveUsers(tag) {
-			delete(r, "user")
+		tag, _ := r["ruleTag"].(string)
+		if field := liveRuleField(tag); field != "" {
+			delete(r, field)
 		}
 	}
 }

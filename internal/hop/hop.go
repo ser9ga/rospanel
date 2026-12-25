@@ -40,7 +40,7 @@ func RulesetAll(ranges []Range) string {
 	fmt.Fprintf(&b, "table inet %s {\n\tchain prerouting {\n", tableName)
 	b.WriteString("\t\ttype nat hook prerouting priority dstnat; policy accept;\n")
 	for _, r := range ranges {
-		fmt.Fprintf(&b, "\t\tudp dport %d-%d redirect to :%d\n", r.Start, r.End, r.Target)
+		fmt.Fprintf(&b, "\t\tfib daddr type local udp dport %d-%d redirect to :%d\n", r.Start, r.End, r.Target)
 	}
 	b.WriteString("\t}\n}\n")
 	return b.String()

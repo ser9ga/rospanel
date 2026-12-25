@@ -149,6 +149,7 @@ func reservedPorts(set *model.Settings) model.ReservedPorts {
 	}
 	r.HoldUDP(set.HysteriaPort, "HYSTERIA-UDP")
 	r.Hold(xray.APIPort, "Xray internal API")
+	r.Hold(awg.TransparentPort, "AmneziaWG (internal)")
 	r.HoldTCP(xray.DecoyH3Port, "decoy for HTTP/3")
 	// Loopback ports only off Linux; abstract sockets there hold none (xray/inner.go).
 	if p := xray.InnerPort(xray.VLESSInnerAddr); p != 0 {

@@ -37,8 +37,8 @@ func TestRulesetAllRendersEveryFunnelInOneChain(t *testing.T) {
 	want := "table inet rospanel_hop {\n" +
 		"\tchain prerouting {\n" +
 		"\t\ttype nat hook prerouting priority dstnat; policy accept;\n" +
-		"\t\tudp dport 20000-30000 redirect to :443\n" +
-		"\t\tudp dport 40000-40100 redirect to :8443\n" +
+		"\t\tfib daddr type local udp dport 20000-30000 redirect to :443\n" +
+		"\t\tfib daddr type local udp dport 40000-40100 redirect to :8443\n" +
 		"\t}\n}\n"
 	if got != want {
 		t.Errorf("RulesetAll =\n%s\nwant\n%s", got, want)

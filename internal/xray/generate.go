@@ -230,6 +230,9 @@ func Generate(set *model.Settings, users []model.User, opts Options, proxies map
 	}
 
 	inbounds := []Inbound{apiInbound, vless, hysteria}
+	if set.AWGEnabled && set.AWGPort > 0 {
+		inbounds = append(inbounds, awgInbound())
+	}
 
 	// VLESS + XHTTP + REALITY on its own port. Only emitted when enabled AND keys
 	// are present (REALITY can't authenticate without them, see RealityOn). It borrows
@@ -1527,8 +1530,7 @@ func healthBalancer(tag, selector string, strict bool) Balancer {
 // own members so the lane can never silently leave the tunnel (see warpBalancer). A
 // WARP lane with no account provisioned routes to direct, same as any other inactive
 // lane — or is dropped under StrictEgress, as any switched-on lane that cannot run is.
-// privateEgressCIDRs is model.PrivateEgressCIDRs: the AmneziaWG tunnel, which bypasses
-// Xray, drops the same ranges in nftables.
+// privateEgressCIDRs is shared with the AmneziaWG transparent firewall.
 var privateEgressCIDRs = model.PrivateEgressCIDRs
 
 // privateEgressDomains closes the NAME half of the same floor. The CIDR list above only

@@ -6,25 +6,17 @@ import (
 	"bytes"
 	"fmt"
 	"log/slog"
-	"os"
 	"os/exec"
 	"slices"
-	"strings"
 	"sync"
 
-	"github.com/AppsGanin/rospanel/internal/model"
 	"github.com/amnezia-vpn/amneziawg-go/v3/conn"
 	"github.com/amnezia-vpn/amneziawg-go/v3/device"
 	"github.com/amnezia-vpn/amneziawg-go/v3/tun"
 )
 
-// nftTable is the panel's own table for the tunnel's NAT and forwarding — its
-// own so it can be recreated wholesale without touching anyone else's rules.
-const nftTable = "rospanel_awg"
-
 // linuxDevice is the tunnel on a real server: a TUN handed to amneziawg-go, the
-// interface addressed and raised with iproute2, forwarding switched on and the
-// subnet masqueraded out through nftables.
+// interface addressed with iproute2 and redirected into Xray by nftables.
 type linuxDevice struct {
 	mu      sync.Mutex
 	dev     *device.Device
@@ -90,18 +82,26 @@ func (d *linuxDevice) apply(cfg Config) error {
 		if err != nil {
 			return fmt.Errorf("awg: create tun %s: %w (the service needs CAP_NET_ADMIN and /dev/net/tun)", Iface, err)
 		}
+		if err := installTransparentRouting(); err != nil {
+			_ = t.Close()
+			removeTransparentRouting()
+			return err
+		}
 		logger := device.NewLogger(device.LogLevelError, "awg: ")
 		dev := device.NewDevice(t, conn.NewDefaultBind(), logger)
 		if err := dev.IpcSet(uapi); err != nil {
 			dev.Close()
+			removeTransparentRouting()
 			return fmt.Errorf("awg: configure device: %w", err)
 		}
 		if err := dev.Up(); err != nil {
 			dev.Close()
+			removeTransparentRouting()
 			return fmt.Errorf("awg: bring device up: %w", err)
 		}
 		if err := configureInterface(); err != nil {
 			dev.Close()
+			removeTransparentRouting()
 			return err
 		}
 		d.dev, d.tun, d.port, d.privKey = dev, t, cfg.ListenPort, cfg.PrivateKey
@@ -124,9 +124,7 @@ func (d *linuxDevice) apply(cfg Config) error {
 	return nil
 }
 
-// configureInterface addresses and raises the TUN, turns forwarding on and
-// installs the NAT table. Each step is idempotent, so a restart of the panel
-// over a still-configured interface is fine.
+// configureInterface addresses and raises the TUN after the guard is installed.
 func configureInterface() error {
 	addr := fmt.Sprintf("%s/%d", ServerAddr, Subnet.Bits())
 	if out, err := exec.Command("ip", "addr", "replace", addr, "dev", Iface).CombinedOutput(); err != nil {
@@ -135,51 +133,7 @@ func configureInterface() error {
 	if out, err := exec.Command("ip", "link", "set", "up", "dev", Iface).CombinedOutput(); err != nil {
 		return fmt.Errorf("awg: ip link up: %w: %s", err, bytes.TrimSpace(out))
 	}
-	if err := os.WriteFile("/proc/sys/net/ipv4/ip_forward", []byte("1\n"), 0o644); err != nil {
-		slog.Warn("awg: could not enable ip_forward", "err", err)
-	}
-	if _, err := exec.LookPath("nft"); err != nil {
-		slog.Warn("awg: nft not found; clients will connect but not reach the internet (install nftables)")
-		return nil
-	}
-	_ = exec.Command("nft", "delete", "table", "inet", nftTable).Run()
-	cmd := exec.Command("nft", "-f", "-")
-	cmd.Stdin = strings.NewReader(Ruleset())
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("awg: nft load: %w: %s", err, bytes.TrimSpace(out))
-	}
 	return nil
-}
-
-// Ruleset is the NAT/forward table: masquerade the tunnel subnet on its way out
-// of any other interface, let tunnel traffic through the forward chain both ways —
-// except to the private ranges the Xray lanes may not reach either
-// (model.PrivateEgressCIDRs: cloud metadata, the provider's LAN, Docker's networks,
-// the other peers). A drop here is final whatever another table accepts; an accept
-// is not, and internal/hostfw opens the drops of Docker, ufw and firewalld.
-func Ruleset() string {
-	var v4, v6 []string
-	for _, c := range model.PrivateEgressCIDRs {
-		if strings.Contains(c, ":") {
-			v6 = append(v6, c)
-		} else {
-			v4 = append(v4, c)
-		}
-	}
-	return fmt.Sprintf(`table inet %[1]s {
-	chain postrouting {
-		type nat hook postrouting priority srcnat; policy accept;
-		ip saddr %[2]s oifname != "%[3]s" masquerade
-	}
-	chain forward {
-		type filter hook forward priority filter; policy accept;
-		iifname "%[3]s" ip daddr { %[4]s } drop
-		iifname "%[3]s" ip6 daddr { %[5]s } drop
-		iifname "%[3]s" accept
-		oifname "%[3]s" ct state established,related accept
-	}
-}
-`, nftTable, Subnet, Iface, strings.Join(v4, ", "), strings.Join(v6, ", "))
 }
 
 func (d *linuxDevice) Stats() (map[string]PeerStat, error) {
@@ -220,6 +174,6 @@ func (d *linuxDevice) closeLocked() {
 	}
 	d.dev.Close() // closes the TUN too
 	d.dev, d.tun, d.applied = nil, nil, nil
-	_ = exec.Command("nft", "delete", "table", "inet", nftTable).Run()
+	removeTransparentRouting()
 	slog.Info("awg: tunnel down", "iface", Iface)
 }

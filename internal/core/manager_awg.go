@@ -149,7 +149,7 @@ func (m *Manager) awgPeersClaimed(serverID int64, users []model.User, access map
 // sync, so the peer list follows the Xray user set exactly. Never fails the
 // caller: a tunnel that cannot start is reported (ConnectionsStatus) and retried
 // on the next sync, while Xray keeps serving.
-func (m *Manager) syncAWGLocked(set *model.Settings, users []model.User) {
+func (m *Manager) syncAWGLocked(set *model.Settings, peers []awg.Peer) {
 	if m.awg == nil {
 		return
 	}
@@ -159,16 +159,11 @@ func (m *Manager) syncAWGLocked(set *model.Settings, users []model.User) {
 		m.awg.Close()
 		return
 	}
-	access, err := m.store.AccessMap()
-	if err != nil {
-		logErr("awg: access map", "err", err)
-		return
-	}
 	cfg := awg.Config{
 		PrivateKey: set.AWGPrivateKey,
 		ListenPort: set.AWGPort,
 		Params:     awgParams(set.AWGParams),
-		Peers:      m.awgPeers(model.LocalNodeID, users, access),
+		Peers:      peers,
 	}
 	if err := m.awg.Apply(cfg); err != nil {
 		// A build without TUN support (a developer's laptop) says so once at
@@ -178,6 +173,20 @@ func (m *Manager) syncAWGLocked(set *model.Settings, users []model.User) {
 		}
 		logErr("awg: apply failed", "err", err)
 	}
+}
+
+// masterAWGRoutes and the tunnel use the same snapshot of authorized peers.
+func (m *Manager) masterAWGRoutes(cfg *xray.Config, set *model.Settings, users []model.User, access map[int64]model.Access) []awg.Peer {
+	if !set.AWGEnabled || set.AWGPrivateKey == "" || set.AWGPort == 0 {
+		return nil
+	}
+	peers := m.awgPeers(model.LocalNodeID, users, access)
+	sources := make(xray.AWGPeerSources, len(peers))
+	for _, peer := range peers {
+		sources.Add(peer.Email, peer.Addr)
+	}
+	xray.RouteAWGPeers(cfg, sources)
+	return peers
 }
 
 // PollAWG reads the master tunnel's counters and feeds them where Xray's go:

@@ -1018,20 +1018,27 @@ func (m *Manager) syncAWGKeysOnly(dirty bool) (bool, error) {
 	if err != nil {
 		return true, err
 	}
-	if len(wireGuardInboundIDs(opts.Custom)) > 0 {
+	var awgPeers []awg.Peer
+	if set.AWGEnabled || len(wireGuardInboundIDs(opts.Custom)) > 0 {
 		wgUsers, _, _ := m.claimWireGuard(users, opts.Custom, opts.Access)
 		cfg, err := xray.Generate(set, wgUsers, opts, m.getProxies())
 		if err != nil {
 			return true, err
 		}
+		awgPeers = m.masterAWGRoutes(cfg, set, users, opts.Access)
 		if err := m.sup.WriteConfig(cfg); err != nil {
 			return true, err
+		}
+		if set.AWGEnabled {
+			if err := m.sup.SyncRelayRules(m.sup.APIAddr(), cfg); err != nil {
+				return true, err
+			}
 		}
 		if err := m.sup.SyncWireGuard(m.sup.APIAddr(), xray.WireGuardInbounds(cfg)); err != nil {
 			return true, err
 		}
 	}
-	m.syncAWGLocked(set, users)
+	m.syncAWGLocked(set, awgPeers)
 	return true, nil
 }
 
@@ -1165,6 +1172,7 @@ func (m *Manager) syncUsers(ws *workingSet, wsErr error) (bool, error) {
 	if err != nil {
 		return true, err
 	}
+	awgPeers := m.masterAWGRoutes(cfg, set, users, opts.Access)
 	if err := m.sup.WriteConfig(cfg); err != nil {
 		return true, err
 	}
@@ -1189,7 +1197,7 @@ func (m *Manager) syncUsers(ws *workingSet, wsErr error) (bool, error) {
 	if err := m.sup.SyncWireGuard(apiAddr, xray.WireGuardInbounds(cfg)); err != nil {
 		return true, err
 	}
-	m.syncAWGLocked(set, users)
+	m.syncAWGLocked(set, awgPeers)
 	m.syncNaive(cfg)
 	m.syncMieru(set, cfg)
 	m.syncMTProto(set, cfg)
@@ -1259,6 +1267,7 @@ func (m *Manager) reconcileLocked() error {
 		_ = m.store.SetConfigError(err.Error())
 		return err
 	}
+	awgPeers := m.masterAWGRoutes(cfg, set, users, opts.Access)
 	if err := m.sup.Apply(cfg); err != nil {
 		logErr("reconcile: applying config failed", "err", err)
 		_ = m.store.SetConfigError(err.Error())
@@ -1269,7 +1278,7 @@ func (m *Manager) reconcileLocked() error {
 	m.setApplied(users, seq)
 	logInfo("reconcile: config applied", "users", len(users))
 	m.syncTurnLocked(opts.Custom)
-	m.syncAWGLocked(set, users)
+	m.syncAWGLocked(set, awgPeers)
 	m.syncNaive(cfg)
 	m.syncMieru(set, cfg)
 	m.syncMTProto(set, cfg)

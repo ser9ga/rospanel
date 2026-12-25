@@ -11,6 +11,7 @@ import (
 	"github.com/AppsGanin/rospanel/internal/nodeapi"
 	"github.com/AppsGanin/rospanel/internal/sub"
 	"github.com/AppsGanin/rospanel/internal/turnrelay"
+	"github.com/AppsGanin/rospanel/internal/xray"
 )
 
 // WireGuard inbounds behind a TURN relay (see model/inbound_wireguard.go). The inbound
@@ -173,7 +174,24 @@ func (m *Manager) RetryAWG() {
 	}
 	m.applyMu.Lock()
 	defer m.applyMu.Unlock()
-	_ = m.awg.Retry() // still failing stays in LastError
+	if err := m.awg.Retry(); err != nil || !m.awg.Running() {
+		return // still failing stays in LastError
+	}
+	set, err := m.store.GetSettings()
+	if err != nil {
+		logErr("awg: refresh host firewall", "err", err)
+		return
+	}
+	data, err := m.sup.ConfigBytes()
+	if err != nil {
+		logErr("awg: refresh host firewall", "err", err)
+		return
+	}
+	var skip []string
+	if !set.HysteriaEnabled {
+		skip = append(skip, xray.TagHysteria)
+	}
+	m.syncHostFWPorts(set, xray.PublicListenersRaw(data, skip...))
 }
 
 // ClaimTunnelIdentity gives one user their tunnel key and address if they have none,

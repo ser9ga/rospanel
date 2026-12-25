@@ -26,7 +26,9 @@ func (a *Agent) syncHostFW(data []byte, m nodeapi.NodeMeta, front int) {
 	}
 	if m.AWG != nil && m.AWG.Port > 0 {
 		s.Ports = append(s.Ports, hostfw.UDP(m.AWG.Port))
-		s.Forward = append(s.Forward, awg.Iface)
+		if running, _ := a.awgState(); running {
+			s.TunnelInput = hostfw.TunnelInput{Interface: awg.Iface, Mark: awg.TransparentMark, DNS: awg.ServerAddr.String()}
+		}
 	}
 	if m.Mieru != nil && m.Mieru.Port > 0 {
 		p := hostfw.TCP(m.Mieru.Port)
