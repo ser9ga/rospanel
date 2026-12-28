@@ -20,7 +20,7 @@
 #
 set -euo pipefail
 
-REPO="AppsGanin/rospanel"
+REPO="ser9ga/rospanel"
 IMAGE="ghcr.io/appsganin/rospanel"   # GHCR image name is always lowercase
 VERSION="${ROSPANEL_VERSION:-latest}"
 ASSET=""   # resolved from the host architecture in the preflight checks below
@@ -101,6 +101,31 @@ install_nftables() {
 }
 install_nftables
 
+# AWG transparent routing needs both tools and the kernel TUN device. Fail before
+# joining rather than registering a node that cannot route its clients.
+if [ -n "$JOIN_URL" ]; then
+	if ! command -v ip >/dev/null 2>&1; then
+		info "installing iproute2"
+		if command -v apt-get >/dev/null 2>&1; then
+			apt-get install -y -qq iproute2 >/dev/null 2>&1 ||
+				{ apt-get update -qq >/dev/null 2>&1 && apt-get install -y -qq iproute2 >/dev/null 2>&1; } || true
+		elif command -v dnf >/dev/null 2>&1; then dnf install -y -q iproute >/dev/null 2>&1 || true
+		elif command -v yum >/dev/null 2>&1; then yum install -y -q iproute >/dev/null 2>&1 || true
+		elif command -v zypper >/dev/null 2>&1; then zypper --non-interactive install iproute2 >/dev/null 2>&1 || true
+		elif command -v apk >/dev/null 2>&1; then apk add --no-cache iproute2 >/dev/null 2>&1 || true
+		elif command -v pacman >/dev/null 2>&1; then pacman -S --noconfirm --needed iproute2 >/dev/null 2>&1 || true
+		fi
+	fi
+	command -v ip >/dev/null 2>&1 || die "iproute2 is required for AWG routing"
+	command -v nft >/dev/null 2>&1 || die "nftables is required for AWG routing"
+	[ -c /dev/net/tun ] || die "/dev/net/tun is required for AWG"
+	nft -c -f - >/dev/null 2>&1 <<'NFT' || die "kernel nftables TPROXY support is required for AWG routing"
+add table inet rospanel_preflight
+add chain inet rospanel_preflight prerouting { type filter hook prerouting priority mangle; policy accept; }
+add rule inet rospanel_preflight prerouting meta l4proto { tcp, udp } tproxy ip to 127.0.0.1:10866 accept
+NFT
+fi
+
 # --- ask for a domain (skipped if ROSPANEL_HOST is preset or no terminal) ---
 # The recommended install is piped (curl … | sudo bash), so the script body
 # already occupies stdin — read the prompts from the controlling terminal
@@ -123,8 +148,10 @@ export ROSPANEL_HOST ROSPANEL_ACME_EMAIL
 # --- resolve download URL ---------------------------------------------------
 if [ "$VERSION" = "latest" ]; then
 	url="https://github.com/${REPO}/releases/latest/download/${ASSET}"
+	checksum_url="https://github.com/${REPO}/releases/latest/download/SHA256SUMS"
 else
 	url="https://github.com/${REPO}/releases/download/${VERSION}/${ASSET}"
+	checksum_url="https://github.com/${REPO}/releases/download/${VERSION}/SHA256SUMS"
 fi
 
 # --- download ---------------------------------------------------------------
@@ -133,6 +160,13 @@ trap 'rm -rf "$tmp"' EXIT
 info "downloading ${BLD}${ASSET}${RST} (${VERSION})"
 fetch "$tmp/rospanel" "$url" || die "download failed: $url"
 [ -s "$tmp/rospanel" ] || die "downloaded file is empty — check the version tag"
+fetch "$tmp/SHA256SUMS" "$checksum_url" || die "download failed: $checksum_url"
+command -v sha256sum >/dev/null 2>&1 || die "sha256sum is required to verify the binary"
+expected="$(awk -v asset="$ASSET" '$2 == asset {print $1; count++} END {if (count != 1) exit 1}' "$tmp/SHA256SUMS")" ||
+	die "release checksum is missing or ambiguous for $ASSET"
+[[ "$expected" =~ ^[0-9a-fA-F]{64}$ ]] || die "invalid checksum for $ASSET"
+actual="$(sha256sum "$tmp/rospanel")"
+[ "${actual%% *}" = "${expected,,}" ] || die "checksum mismatch for $ASSET"
 chmod +x "$tmp/rospanel"
 
 # --- node mode: join the panel and install the node service, then stop --------

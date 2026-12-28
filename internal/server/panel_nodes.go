@@ -9,6 +9,7 @@ import (
 	"github.com/AppsGanin/rospanel/internal/nodeapi"
 	"github.com/AppsGanin/rospanel/internal/store"
 	"github.com/AppsGanin/rospanel/internal/updater"
+	"github.com/AppsGanin/rospanel/internal/version"
 )
 
 // nodeInstallCommand builds the one-line command an operator runs on a fresh
@@ -21,8 +22,9 @@ import (
 // error and the node never connects. A panel on a real domain omits it.
 func (rt *Router) nodeInstallCommand(r *http.Request, nodePath, joinToken string) string {
 	joinURL := panelPublicURL(r) + "/" + nodePath + "/" + nodeapi.PathPrefix + "/join#" + joinToken
-	cmd := "curl -Ls https://raw.githubusercontent.com/" + updater.Repo +
-		"/main/install.sh | sudo bash -s -- --join '" + joinURL + "'"
+	cmd := "curl -fsSL https://raw.githubusercontent.com/" + updater.Repo +
+		"/v" + version.Version + "/install.sh | sudo env ROSPANEL_VERSION=v" + version.Version +
+		" bash -s -- --join '" + joinURL + "'"
 	if !rt.mgr.HasValidCert() {
 		cmd += " --insecure"
 	}

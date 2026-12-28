@@ -180,6 +180,10 @@ func TestInstallCommandInsecureForSelfSignedPanel(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/x", nil)
 	req.Host = "144.31.159.81"
 	cmd := rt.nodeInstallCommand(req, "seg", "rpn_tok")
+	if !strings.Contains(cmd, "raw.githubusercontent.com/ser9ga/rospanel/v5.20.1/install.sh") ||
+		!strings.Contains(cmd, "sudo env ROSPANEL_VERSION=v5.20.1 bash") {
+		t.Fatalf("node install must use the matching fork release: %s", cmd)
+	}
 	if !strings.HasSuffix(cmd, "--insecure") {
 		t.Fatalf("self-signed panel install command must end with --insecure, got: %s", cmd)
 	}
